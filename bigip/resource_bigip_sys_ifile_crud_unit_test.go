@@ -7,6 +7,8 @@ package bigip
 
 import (
 	"context"
+	"crypto/sha1"
+	"encoding/hex"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -241,4 +243,42 @@ func TestUnitSysIfileDelete_Error(t *testing.T) {
 func TestBuildIFileFullPath(t *testing.T) {
 	require.Equal(t, "/Common/testfile", buildIFileFullPath("Common", "", "testfile"))
 	require.Equal(t, "/Common/subdir/testfile", buildIFileFullPath("Common", "subdir", "testfile"))
+}
+
+func TestUnitSysIfileRead_ContentDrift(t *testing.T) {
+	fullPath := "/Common/testfile"
+	mangled := "/mgmt/tm/sys/file/ifile/" + MangleFullPath(fullPath)
+	cases := []struct {
+		name, checksum, want string
+	}{
+		{"matching checksum keeps the content", "SHA1:12:" + sha1Hex("fake-content"), "fake-content"},
+		{"different checksum clears the content", "SHA1:9:" + sha1Hex("old-file!"), ""},
+		{"unknown checksum format keeps the content", "abc123", "fake-content"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mux := http.NewServeMux()
+			mux.HandleFunc(mangled, func(w http.ResponseWriter, r *http.Request) {
+				_, _ = fmt.Fprintf(w, `{"name":"testfile","partition":"Common","fullPath":"%s","checksum":"%s","size":12}`, fullPath, tc.checksum)
+			})
+			server := httptest.NewServer(mux)
+			defer server.Close()
+
+			r := resourceBigipSysIfile()
+			d := NewTestResourceData(t, r, map[string]interface{}{
+				"name":      "testfile",
+				"partition": "Common",
+				"content":   "fake-content",
+			}, fullPath)
+
+			diags := resourceBigipSysIfileRead(context.Background(), d, NewUnitTestClient(server.URL))
+			require.False(t, diags.HasError(), "unexpected read error: %v", diags)
+			require.Equal(t, tc.want, d.Get("content").(string))
+		})
+	}
+}
+
+func sha1Hex(s string) string {
+	sum := sha1.Sum([]byte(s))
+	return hex.EncodeToString(sum[:])
 }

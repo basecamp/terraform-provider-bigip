@@ -2,6 +2,8 @@ package bigip
 
 import (
 	"context"
+	"crypto/sha1"
+	"encoding/hex"
 	"fmt"
 	"log"
 	"strings"
@@ -95,7 +97,24 @@ func resourceBigipSysIfileRead(ctx context.Context, d *schema.ResourceData, meta
 	// _ = d.Set("full_path", ifile.FullPath)
 	_ = d.Set("checksum", ifile.Checksum)
 	_ = d.Set("size", ifile.Size)
+	// The device doesn't return an iFile's content, only its checksum. When the content in state
+	// doesn't match the file on the device, clear it so the next plan shows the update.
+	if content, ok := d.Get("content").(string); ok && content != "" && !ifileChecksumMatches(ifile.Checksum, content) {
+		log.Printf("[WARN] iFile %s on the device doesn't match the content in state (device checksum %s)", fullPath, ifile.Checksum)
+		_ = d.Set("content", "")
+	}
 	return nil
+}
+
+// ifileChecksumMatches compares a BIG-IP file checksum ("SHA1:<size>:<sha1 hex>") with content.
+// It returns true when the checksum isn't in that format, so an unknown format never forces an update.
+func ifileChecksumMatches(checksum, content string) bool {
+	parts := strings.Split(checksum, ":")
+	if len(parts) != 3 || !strings.EqualFold(parts[0], "SHA1") {
+		return true
+	}
+	sum := sha1.Sum([]byte(content))
+	return strings.EqualFold(parts[2], hex.EncodeToString(sum[:]))
 }
 
 func resourceBigipSysIfileUpdate(ctx context.Context, d *schema.ResourceData, meta any) diag.Diagnostics {
@@ -114,10 +133,13 @@ func resourceBigipSysIfileUpdate(ctx context.Context, d *schema.ResourceData, me
 		// Partition: partition,
 		// SubPath:   subPath,
 	}
+	// Keep the old content in state if the update fails, so the next plan tries again.
+	d.Partial(true)
 	err := client.ImportIfile(fileData, content, "PUT")
 	if err != nil {
 		return diag.FromErr(fmt.Errorf("error importing iFile: %v", err))
 	}
+	d.Partial(false)
 	return resourceBigipSysIfileRead(ctx, d, meta)
 }
 
