@@ -701,9 +701,9 @@ resource "%[1]s" "%[2]s" {
 
 resource "%[1]s" "%[3]s" {
   name          = "/Common/%[3]s"
-  defaults_from = %[1]s.%[2]s.name
+  defaults_from = bigip_ltm_profile_client_ssl.%[2]s.name
   authenticate  = "%[4]s"
-  depends_on    = [%[1]s.%[2]s]
+  depends_on    = [bigip_ltm_profile_client_ssl.%[2]s]
 }
 `, resName, parentName, childName, childAuthenticate)
 }
@@ -772,9 +772,9 @@ resource "%[1]s" "%[2]s" {
 
 resource "%[1]s" "%[3]s" {
   name              = "/Common/%[3]s"
-  defaults_from     = %[1]s.%[2]s.name
+  defaults_from     = bigip_ltm_profile_client_ssl.%[2]s.name
   session_mirroring = "%[4]s"
-  depends_on        = [%[1]s.%[2]s]
+  depends_on        = [bigip_ltm_profile_client_ssl.%[2]s]
 }
 `, resName, parentName, childName, childSessionMirroring)
 }
