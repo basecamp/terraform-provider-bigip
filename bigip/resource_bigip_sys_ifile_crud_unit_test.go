@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
 	"github.com/stretchr/testify/require"
 )
 
@@ -281,4 +282,39 @@ func TestUnitSysIfileRead_ContentDrift(t *testing.T) {
 func sha1Hex(s string) string {
 	sum := sha1.Sum([]byte(s))
 	return hex.EncodeToString(sum[:])
+}
+
+func TestUnitSysIfileUpdate_FailedUploadKeepsOldContent(t *testing.T) {
+	fullPath := "/Common/testfile"
+	mux := http.NewServeMux()
+	mux.HandleFunc("/mgmt/shared/file-transfer/uploads/testfile", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = fmt.Fprint(w, `{"code":500,"message":"upload failed"}`)
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+
+	client := NewUnitTestClient(server.URL)
+	r := resourceBigipSysIfile()
+	ctx := context.Background()
+	prior := &terraform.InstanceState{ID: fullPath, Attributes: map[string]string{
+		"id": fullPath, "name": "testfile", "partition": "Common", "content": "old-content",
+	}}
+	config := terraform.NewResourceConfigRaw(map[string]interface{}{
+		"name": "testfile", "partition": "Common", "content": "new-content",
+	})
+
+	diff, err := r.Diff(ctx, prior, config, client)
+	require.NoError(t, err)
+	require.NotNil(t, diff.Attributes["content"])
+
+	state, diags := r.Apply(ctx, prior, diff, client)
+	require.True(t, diags.HasError())
+	require.Equal(t, "old-content", state.Attributes["content"])
+
+	next, err := r.Diff(ctx, state, config, client)
+	require.NoError(t, err)
+	require.NotNil(t, next)
+	require.NotNil(t, next.Attributes["content"], "the next plan should still update the content")
 }
